@@ -232,8 +232,13 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
 			   || fn_ArchReg_is_FpuReg (x.regs.src2)
 			   || isValid (x.regs.src3)
 			   || fn_ArchReg_is_FpuReg (x.regs.dst));
+        // Same for the FP CSRs (fflags, frm, fcsr)
+        Bool fcsr_access = (   (x.dInst.iType == Csr)
+			    && (   (x.dInst.csr == tagged Valid CSRfflags)
+				|| (x.dInst.csr == tagged Valid CSRfrm)
+				|| (x.dInst.csr == tagged Valid CSRfcsr)));
         let mstatus   = csrf.rd (CSRmstatus);
-        Bool fs_trap = ((mstatus [14:13] == 2'b00) && fpr_access);
+        Bool fs_trap = ((mstatus [14:13] == 2'b00) && (fpr_access || fcsr_access));
 
         // Check CSR access permission
         Bool csr_access_trap = False;
