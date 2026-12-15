@@ -195,7 +195,15 @@ function Maybe#(Exception) checkForException(
         Bool read_only  = (csr [11:10] == 2'b11);
         Bool write_deny = (writes_csr && read_only);
         Bool unimplemented = (csr == pack(CSRnone));    // Added by Bluespec
-        if (write_deny || !csr_has_priv || unimplemented) begin
+        // mcounteren and scounteren gate counter reads in S and U modes
+        Bool counter_enabled = (case (validValue(dInst.csr))
+            CSRcycle:   ((prv == prvS) ? csrState.cycleReadableByS   : csrState.cycleReadableByU);
+            CSRtime:    ((prv == prvS) ? csrState.timeReadableByS    : csrState.timeReadableByU);
+            CSRinstret: ((prv == prvS) ? csrState.instretReadableByS : csrState.instretReadableByU);
+            default:    True;
+        endcase);
+        Bool counter_deny = (prv != prvM) && !counter_enabled;
+        if (write_deny || !csr_has_priv || unimplemented || counter_deny) begin
             exception = Valid (IllegalInst);
         end
     end
