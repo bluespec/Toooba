@@ -169,7 +169,7 @@ function Maybe#(Exception) checkForException(
         end
     end
     else if(dInst.iType == SFence) begin
-        if(prv == prvS && csrState.trapVM) begin
+        if(prv < prvS || (prv == prvS && csrState.trapVM)) begin
             exception = Valid (IllegalInst);
         end
     end
