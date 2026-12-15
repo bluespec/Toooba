@@ -767,6 +767,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
         mcycle_ehr[1] <= mcycle_ehr[1] + 1;
     endrule
 
+    // sip and sie show the interrupts delegated in mideleg only
+    function Reg#(Data) delegatedView(Reg#(Data) r);
+        return (interface Reg;
+            method Data _read = r._read & mideleg_csr;
+            method Action _write(Data x) = r._write((x & mideleg_csr) | (r._read & ~mideleg_csr));
+        endinterface);
+    endfunction
+
     // Function for getting a csr given an index
     function Reg#(Data) get_csr(CSR csr);
         Reg#(Data) ret = readOnlyReg(64'b0);
@@ -792,14 +800,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
             CSRstats:      stats_csr;
             // Supervisor CSRs
             CSRsstatus:    sstatus_csr;
-            CSRsie:        sie_csr;
+            CSRsie:        delegatedView(sie_csr);
             CSRstvec:      stvec_csr;
             CSRscounteren: scounteren_csr;
             CSRsscratch:   sscratch_csr;
             CSRsepc:       sepc_csr;
             CSRscause:     scause_csr;
             CSRstval:      stval_csr;
-            CSRsip:        sip_csr;
+            CSRsip:        delegatedView(sip_csr);
             CSRsatp:       satp_csr;
             // Machine CSRs
             CSRmstatus:    mstatus_csr;
