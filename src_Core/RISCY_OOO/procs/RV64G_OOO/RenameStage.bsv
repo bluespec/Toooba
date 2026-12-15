@@ -35,6 +35,7 @@ import SynthParam::*;
 import Performance::*;
 import Exec::*;
 import FetchStage::*;
+import Decode::*;
 import RenamingTable::*;
 import ReorderBuffer::*;
 import ReorderBufferSynth::*;
@@ -838,6 +839,9 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
                 let dpTrain = x.dpTrain;
                 let inst = x.inst;
                 let dInst = x.dInst;
+                // Resolve rm = DYN with frm (CSR instructions stall fetch until they commit)
+                if (dInst.execFunc matches tagged Fpu .fpu_f)
+                    dInst.execFunc = tagged Fpu (updateRoundingMode(fpu_f, csrf.decodeInfo));
                 let arch_regs = x.regs;
                 let cause = x.cause;
 
