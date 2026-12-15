@@ -633,7 +633,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Asid) asid_reg <- mkCsrReg(0);
     Reg#(Bit#(16)) full_asid_reg = zeroExtendReg(asid_reg);
     Reg#(Bit#(44)) ppn_reg <- mkCsrReg(0);
-    Reg#(Data) satp_csr = concatReg3(vm_mode_reg, full_asid_reg, ppn_reg);
+    Reg#(Data) satp_fields = concatReg3(vm_mode_reg, full_asid_reg, ppn_reg);
+    // Writes with MODE other than Bare (0) and Sv39 (8) have no effect
+    Reg#(Data) satp_csr = (interface Reg;
+        method Data _read = satp_fields._read;
+        method Action _write(Data x);
+            if (x[63:60] == 0 || x[63:60] == 8) satp_fields._write(x);
+        endmethod
+    endinterface);
 
     // User level CSRs
     // According to spike, any write to fflags/frm/fcsr will set fs_reg as
