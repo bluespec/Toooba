@@ -615,7 +615,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
         readOnlyReg(54'b0),
         external_int_pend_vec[prvS], readOnlyReg(1'b0),    // only if misa.N: external_int_pend_vec[prvU],
         readOnlyReg(2'b0),
-        timer_int_pend_vec[prvS], readOnlyReg(1'b0),    // only if misa.N: timer_int_pend_vec[prvU],
+        readOnlyReg(timer_int_pend_vec[prvS]), readOnlyReg(1'b0),    // only if misa.N: timer_int_pend_vec[prvU],
         readOnlyReg(2'b0),
         software_int_pend_vec[prvS], readOnlyReg(1'b0)    // only if misa.N: software_int_pend_vec[prvU]
     );
