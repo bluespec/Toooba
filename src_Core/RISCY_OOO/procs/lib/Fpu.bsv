@@ -539,6 +539,7 @@ function FpuResult execFpuSimple(FpuInst fpu_inst, Data rVal1, Data rVal2);
             FCvt_FF:    begin
                 Double in1_double = unpack(rVal1);
                 {dst, e} = fcvt_s_d(in1_double, fpu_rm);
+                if (isSNaN(in1_double)) e.invalid_op = True;
                 if (isNaN(dst)) dst = canonicalNaN;
             end
             // Float -> Int
@@ -664,6 +665,7 @@ function FpuResult execFpuSimple(FpuInst fpu_inst, Data rVal1, Data rVal2);
             FCvt_FF:    begin
                 Float in1_float = unpack(rVal1[31:0]);
                 {dst, e} = fcvt_d_s(in1_float, fpu_rm);
+                if (isSNaN(in1_float)) e.invalid_op = True;
                 if (isNaN(dst)) dst = canonicalNaN;
             end
             // Float -> Int
