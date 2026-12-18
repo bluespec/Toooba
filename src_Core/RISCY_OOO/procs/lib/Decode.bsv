@@ -198,6 +198,9 @@ function DecodeResult decode(Instruction inst);
                 fnSLL: Sll;
                 fnSR: (immI[10] == 0 ? Srl : Sra);
             endcase);
+            // shamt is 6 bits, SRAI also sets inst[30]
+            if (funct3 == fnSLL && inst[31:26] != 0) illegalInst = True;
+            if (funct3 == fnSR && inst[31:26] != 0 && inst[31:26] != 6'b010000) illegalInst = True;
             regs.dst  = Valid(tagged Gpr rd);
             regs.src1 = Valid(tagged Gpr rs1);
             regs.src2 = Invalid;
@@ -212,6 +215,9 @@ function DecodeResult decode(Instruction inst);
                 fnSLL: Sllw;
                 fnSR: (immI[10] == 0 ? Srlw : Sraw);
             endcase);
+            if (funct3 != fnADD && funct3 != fnSLL && funct3 != fnSR) illegalInst = True;
+            if (funct3 == fnSLL && funct7 != opALU1) illegalInst = True;
+            if (funct3 == fnSR && funct7 != opALU1 && funct7 != opALU2) illegalInst = True;
             regs.dst  = Valid(tagged Gpr rd);
             regs.src1 = Valid(tagged Gpr rs1);
             regs.src2 = Invalid;
@@ -244,6 +250,7 @@ function DecodeResult decode(Instruction inst);
                         fnADD: Sub;
                         fnSR: Sra;
                     endcase);
+                    if (funct3 != fnADD && funct3 != fnSR) illegalInst = True;
                 end
                 opMULDIV: begin
                     if (isa.m) begin
@@ -277,6 +284,7 @@ function DecodeResult decode(Instruction inst);
                         illegalInst = True;
                     end
                 end
+                default: illegalInst = True;
             endcase
         end
 
@@ -289,17 +297,20 @@ function DecodeResult decode(Instruction inst);
                         fnSLL: Sllw;
                         fnSR: Srlw;
                     endcase);
+                    if (funct3 != fnADD && funct3 != fnSLL && funct3 != fnSR) illegalInst = True;
                 end
                 opALU2: begin
                     dInst.execFunc = tagged Alu (case (funct3)
                         fnADD: Subw;
                         fnSR: Sraw;
                     endcase);
+                    if (funct3 != fnADD && funct3 != fnSR) illegalInst = True;
                 end
                 opMULDIV: begin
                     if (isa.m) begin
                         // Processor includes "M" extension
-                        // TODO mark MULH as illegal inst
+                        // MULHW, MULHSUW and MULHUW do not exist
+                        if (funct3 == fnMULH || funct3 == fnMULHSU || funct3 == fnMULHU) illegalInst = True;
                         MulDivFunc func = (case(funct3)
                             fnMUL    : Mul;
                             fnMULH   : Mulh; // illegal
@@ -329,6 +340,7 @@ function DecodeResult decode(Instruction inst);
                         illegalInst = True;
                     end
                 end
+                default: illegalInst = True;
             endcase
             regs.dst  = Valid(tagged Gpr rd);
             regs.src1 = Valid(tagged Gpr rs1);
