@@ -734,6 +734,7 @@ module mkMMIOPlatform #(Vector#(CoreNum, MMIOCoreToPlatform) cores,
                         func: St,
                         data: 1
                     });
+                    mtip[i] <= True;
                     changeMTIP[i] = True;
                 end
                 else if(mtimecmp[i] > newData && mtip[i]) begin
@@ -742,6 +743,7 @@ module mkMMIOPlatform #(Vector#(CoreNum, MMIOCoreToPlatform) cores,
                         func: St,
                         data: 0
                     });
+                    mtip[i] <= False;
                     changeMTIP[i] = True;
                 end
             end
