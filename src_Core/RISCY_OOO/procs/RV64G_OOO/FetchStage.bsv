@@ -353,7 +353,8 @@ module mkFetchStage(FetchStage);
         if (validVirtualAddress(pc)) begin
             // Compare VPNs.
             function Maybe#(Vpn) getVpnIfPossible(Maybe#(Addr) maybePc);
-                if (maybePc matches tagged Valid .pc) getVpnIfPossible = Valid(getVpn(pc));
+                // An invalid address can have the VPN of a valid one, so the bits above it must match too.
+                if (maybePc matches tagged Valid .buf_pc &&& buf_pc[63:39] == pc[63:39]) getVpnIfPossible = Valid(getVpn(buf_pc));
                 else getVpnIfPossible = Invalid;
             endfunction
             matchingVpnOrInvalidAddress = findElem(Valid(getVpn(pc)), map(getVpnIfPossible, buffered_translation_virt_pc));
