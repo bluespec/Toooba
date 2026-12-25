@@ -50,6 +50,7 @@ import L1CoCache::*;
 import Bypass::*;
 import LatencyTimer::*;
 import CacheUtils::*;
+import FP_Utils::*;
 `ifdef PERFORMANCE_MONITORING
 import PerformanceMonitor::*;
 import SpecialRegs::*;
@@ -914,6 +915,9 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         Data resp = gatherLoad(lsqDeqLd.paddr, lsqDeqLd.byteEn, lsqDeqLd.unsignedLd, d);
         // write reg file & wakeup rs (this wakeup is late but MMIO is rare) & set ROB as Executed
         if(lsqDeqLd.dst matches tagged Valid .dst) begin
+            // nanbox 32-bit loads to FPRs, as respLd in the LSQ does for cached loads
+            if(dst.isFpuReg && lsqDeqLd.byteEn[3] && !lsqDeqLd.byteEn[7])
+                resp = fv_nanbox(resp);
             inIfc.writeRegFile(dst.indx, resp);
             inIfc.setRegReadyAggr_mem(dst.indx);
 `ifdef INCLUDE_TANDEM_VERIF
