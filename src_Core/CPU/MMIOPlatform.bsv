@@ -958,13 +958,13 @@ module mkMMIOPlatform #(Vector#(CoreNum, MMIOCoreToPlatform) cores,
       else begin
 	 // Do the AMO op on the loaded value and the store value
 	 let ld_val = dprs.data;
-	 let new_st_val = fn_amo_op (reqSz, reqAmofunc, addr, ld_val, reqData);
+	 let new_st_val = getWriteData (ld_val);
 
 	 // Write back new st_val to fabric
 	 let req = MMIOCRq {addr:addr, func:tagged St, byteEn:reqBE, data:new_st_val};
 	 mmio_fabric_adapter_core_side.request.put (req);
 
-	 let prs = tagged DataAccess (MMIODataPRs { valid: True, data: ld_val });
+	 let prs = tagged DataAccess (MMIODataPRs { valid: True, data: getAmoResp (ld_val) });
 	 cores[reqCore].pRs.enq (prs);
 	 // Stay in WaitResp but wait to discard the write response
 	 amoWaitWriteResp <= True;
