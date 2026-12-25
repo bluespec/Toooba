@@ -125,8 +125,7 @@ module mkTest_PLIC (Empty);
 	 let x = (((valueOf (Wd_Data) == 64) && ((fabric_addr & 'h7) == 'h4))
 		  ? (data << 32)
 		  : data);
-	 let mem_req_wr_data = AXI4_Wr_Data {wid:    fabric_default_id,
-					     wdata:  x,
+	 let mem_req_wr_data = AXI4_Wr_Data {wdata:  x,
 					     wstrb:  '1,
 					     wlast:  True,
 					     wuser:  fabric_default_user};
@@ -281,11 +280,33 @@ module mkTest_PLIC (Empty);
 		   fa_print_plic_eips;
 		endseq;
 
+   // The source withdraws its request before the claim.
+   // The first claim must return 1 and the second one 0.
+   Stmt test2 = seq
+		   $display (">---------------- TEST 2");
+		   fstmt_set_source_priority (1, 1);
+		   fstmt_set_target_ies (target_0, 'b10);    // bit 1
+		   fstmt_set_target_threshold (target_0, 0);
+
+		   vrg_irqs [0] <= True;    // source 1
+		   delay (2);
+		   fa_print_plic_eips;
+
+		   vrg_irqs [0] <= False;
+		   delay (2);
+		   fa_print_plic_eips;
+
+		   fstmt_claim (target_0);
+		   fstmt_complete (target_0, 1);
+		   fstmt_claim (target_0);
+		endseq;
+
    // ================================================================
 
    mkAutoFSM (seq
 		 init;
 		 test1;
+		 test2;
 		 $finish (0);
 	      endseq);
 

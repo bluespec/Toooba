@@ -536,8 +536,9 @@ module mkPLIC (PLIC_IFC #(t_n_external_sources, t_n_targets, t_max_priority))
       return interface PLIC_Source_IFC;
 		method Action  m_interrupt_req (Bool set_not_clear);
 		   action
-		      if (! vrg_source_busy [source_id + 1]) begin
-			 vrg_source_ip [source_id + 1] <= set_not_clear;
+		      // A request stays pending until it is claimed, even if the source withdraws it
+		      if (set_not_clear && (! vrg_source_busy [source_id + 1])) begin
+			 vrg_source_ip [source_id + 1] <= True;
 
 			 if ((cfg_verbosity > 0) && (vrg_source_ip [source_id + 1] != set_not_clear))
 			    $display ("%0d: %m.m_interrupt_req: changing vrg_source_ip [%0d] to %0d",
