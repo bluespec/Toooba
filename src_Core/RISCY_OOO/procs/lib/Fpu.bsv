@@ -718,7 +718,7 @@ typedef struct {
     // fpu inst specific
     FpuRoundMode roundMode;
     FpuPrecision precision;
-    FpuException exc_conv_in; // exception during convert single input to double
+    FpuException exc_conv_in; // exceptions found on the inputs: conversion of single to double, infinity * 0
     Bool negateResult;
     // generic bookkeeping
     Maybe#(PhyDst) dst;
@@ -794,7 +794,7 @@ module mkFpuExecPipeline(FpuExec);
             out = isNaN(out) ? canonicalNaN : out;
             res = FpuResult {
                 data: pack(out),
-                fflags: pack(exc_op) // info.exc_conv_in should be 0
+                fflags: pack(info.exc_conv_in | exc_op)
             };
         end
         return FpuResp {
@@ -861,6 +861,16 @@ module mkFpuExecPipeline(FpuExec);
                 end
             endcase
         end
+
+        // RISC-V requires NV for infinity * 0, even when the addend is a quiet NaN.
+        // The FMA unit returns a quiet NaN addend without looking at the product.
+        case (fpu_inst.func)
+            FMAdd, FMSub, FNMSub, FNMAdd: begin
+                if ((isInfinity(in1) && isZero(in2)) || (isZero(in1) && isInfinity(in2))) begin
+                    exc_conv.invalid_op = True;
+                end
+            end
+        endcase
 
         // request function unit
         case (fpu_inst.func)
