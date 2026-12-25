@@ -267,6 +267,11 @@ module mkFetchStage(FetchStage);
     // We stall until the flush is done
     Ehr#(3, Bool) waitForFlush <- mkEhr(False);
 
+    // Set when the hart stops for the debugger. No redirect follows until the debugger resumes the hart,
+    // but nothing in the fetch stage is needed any more. Without this flag, the first half of an instruction
+    // whose second half is never fetched would stay in f2d and the flush would never finish.
+    Ehr#(2, Bool) stopForDebugger <- mkEhr(False);
+
     Ehr#(5, Addr) pc_reg <- mkEhr(0);
     Integer pc_fetch1_port = 0;
     Integer pc_decode_port = 1;
@@ -518,7 +523,7 @@ module mkFetchStage(FetchStage);
         end
     endrule: doFetch2
 
-   function Bool isCurrent(Fetch2ToDecode in) = (in.main_epoch == f_main_epoch && in.decode_epoch == decode_epoch[0]);
+   function Bool isCurrent(Fetch2ToDecode in) = (!stopForDebugger[0] && in.main_epoch == f_main_epoch && in.decode_epoch == decode_epoch[0]);
 
    rule doDecodeFlush(f2d.deqS[0].canDeq && !isCurrent(f2d.deqS[0].first));
       for (Integer i = 0; i < valueOf(SupSizeX2); i = i + 1)
@@ -794,6 +799,7 @@ module mkFetchStage(FetchStage);
         f_main_epoch <= (f_main_epoch == fromInteger(valueOf(NumEpochs)-1)) ? 0 : f_main_epoch + 1;
         // redirect comes, stop stalling for redirect
         waitForRedirect[1] <= False;
+        stopForDebugger[1] <= False;
         // this redirect may be caused by a trap/system inst in commit stage
         // we conservatively set wait for flush TODO make this an input parameter
         waitForFlush[2] <= True;
@@ -805,6 +811,7 @@ module mkFetchStage(FetchStage);
 `ifdef INCLUDE_GDB_CONTROL
    method Action setWaitFlush;
       waitForFlush[1] <= True;
+      stopForDebugger[0] <= True;
       // $display ("%0d.%m.setWaitFlush", cur_cycle);
    endmethod
 `endif
