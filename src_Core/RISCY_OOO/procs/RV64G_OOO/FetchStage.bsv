@@ -507,11 +507,13 @@ module mkFetchStage(FetchStage);
         for (Integer i = 0; i < valueOf(SupSizeX2) && fromInteger(i) <= fetch2In.inst_frags_fetched; i = i + 1) begin
            PcCompressed pc = fetch2In.pc;
            pc.lsb = pc.lsb + (2 * fromInteger(i));
+           // A fragment that was requested but is Invalid met an access fault.
+           Maybe#(Exception) cause = isValid(inst_d[i]) ? fetch2In.cause : tagged Valid InstAccessFault;
            f2d.enqS[i].enq (Fetch2ToDecode {
                pc: pc,
                ppc: (fromInteger(i)==fetch2In.inst_frags_fetched) ? fetch2In.pred_next_pc : Invalid,
                inst_frag: validValue(inst_d[i]),
-               cause: fetch2In.cause,
+               cause: cause,
                decode_epoch: fetch2In.decode_epoch,
                main_epoch: fetch2In.main_epoch
            });
