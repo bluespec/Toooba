@@ -1276,8 +1276,21 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         doAssert(!isValid(lsqDeqSt.fault), "no fault");
     endrule
 
+    // Ld and Lr/Sc/Amo go to D$ before St, but only for a bounded number of
+    // cycles. A loop of Ld that hit in D$ can send one of them in every cycle,
+    // and an older St would then never become visible to other cores.
+    Reg#(Bit#(3)) stBypassCnt <- mkReg(0);
+    Bool stFirst = stBypassCnt == maxBound;
+    function Action countStBypass;
+    action
+        if(reqStQ.notEmpty) begin
+            stBypassCnt <= stBypassCnt + 1;
+        end
+    endaction
+    endfunction
+
     // send req to D$
-    rule sendLdToMem;
+    rule sendLdToMem(!stFirst);
         let {lsqTag, addr, pcHash} <- toGet(reqLdQ).get;
         dMem.procReq.req(ProcRq {
             id: zeroExtend(lsqTag),
@@ -1289,6 +1302,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
             amoInst: ?,
             pcHash: pcHash
         });
+        countStBypass;
     endrule
     (* descending_urgency = "sendLdToMem, sendStToMem" *) // prioritize Ld over St
     rule sendStToMem;
@@ -1309,11 +1323,13 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
             amoInst: ?,
             pcHash: pcHash
         });
+        stBypassCnt <= 0;
     endrule
     (* descending_urgency = "sendLrScAmoToMem, sendStToMem" *) // prioritize Lr/Sc/Amo over St
-    rule sendLrScAmoToMem;
+    rule sendLrScAmoToMem(!stFirst);
         let r <- toGet(reqLrScAmoQ).get;
         dMem.procReq.req(r);
+        countStBypass;
     endrule
 
     //=======================================================
