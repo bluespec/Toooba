@@ -20,6 +20,7 @@ package CoreW;
 //     Core_IFC
 //     mkCore #(Core_IFC)
 //     mkFabric_2x3    -- specialized AXI4 fabric used inside this core
+//     mkAXI4_Gate     -- lets the open AXI4 transfers of the CPU end before the DM resets it
 //
 // mkCoreW instantiates:
 //     - mkProc (the RISC-V CPU, a version of MIT's RISCY-OOO)
@@ -38,6 +39,7 @@ import GetPut       :: *;
 import ClientServer :: *;
 import Connectable  :: *;
 import Clocks       :: *;
+import ConfigReg    :: *;
 
 // ----------------
 // BSV additional libs
@@ -181,9 +183,39 @@ module mkCoreW #(Reset dm_power_on_reset)
    Reg #(Bit #(64)) rg_tohost_addr       <- mkReg (0);
    Reg #(Bit #(64)) rg_fromhost_addr     <- mkReg (0);
 
+   // The memory and the devices need not be reset together with 'proc'.
+   // An answer that arrives after the reset would then be taken as the
+   // answer to a new request. So a reset request from the DM waits here
+   // until 'proc' has no AXI4 transfer open. Meanwhile the gates let no
+   // new transfer out. Otherwise a busy hart could delay the reset forever.
+   // NOTE: a transfer that is never answered also delays the reset forever.
+
+   Vector #(CoreNum, FIFOF #(Bool)) v_f_harts_reset_reqs <- replicateM (mkFIFOF);
+   FIFOF #(Bool)                    f_ndm_reset_reqs     <- mkFIFOF;
+   Reg #(Bool)                      rg_ndm_reset_sent    <- mkReg (False);
+   Wire #(Bool)                     w_close_gates        <- mkBypassWire;
+
+   AXI4_Gate_IFC  gate0 <- mkAXI4_Gate (w_close_gates, proc.master0);
+   AXI4_Gate_IFC  gate1 <- mkAXI4_Gate (w_close_gates, proc.master1);
+
+   Bool no_open_transfers = (gate0.idle && gate1.idle);
+
    for (Integer core = 0; core < valueOf(CoreNum); core = core + 1)
-      rule rl_dm_harts_reset (rg_harts_reset_delay == 0);
-	 let x <- debug_module.harts_reset_client[core].request.get;
+      mkConnection (debug_module.harts_reset_client[core].request, toPut (v_f_harts_reset_reqs[core]));
+   mkConnection (debug_module.ndm_reset_client.request, toPut (f_ndm_reset_reqs));
+
+   (* fire_when_enabled, no_implicit_conditions *)
+   rule rl_close_gates;
+      function Bool fn_notEmpty (FIFOF #(Bool) f) = f.notEmpty;
+      w_close_gates <= (   any (fn_notEmpty, v_f_harts_reset_reqs)
+                        || (rg_harts_reset_delay != 0)
+                        || f_ndm_reset_reqs.notEmpty
+                        || rg_ndm_reset_sent);
+   endrule
+
+   for (Integer core = 0; core < valueOf(CoreNum); core = core + 1)
+      rule rl_dm_harts_reset ((rg_harts_reset_delay == 0) && no_open_transfers);
+	 let x <- pop (v_f_harts_reset_reqs[core]);
 	 dm_harts_reset_controller[core].assertReset;
 	 rg_harts_reset_delay <= fromInteger (hart_reset_duration + 200);    // NOTE: heuristic
 
@@ -331,7 +363,11 @@ module mkCoreW #(Reset dm_power_on_reset)
    // Connect the local 2x3 fabric
 
    // Masters on the local 2x3 fabric
+`ifdef INCLUDE_GDB_CONTROL
+   mkConnection (gate1.master,  fabric_2x3.v_from_masters [cpu_dmem_master_num]);
+`else
    mkConnection (proc.master1,  fabric_2x3.v_from_masters [cpu_dmem_master_num]);
+`endif
    mkConnection (dm_master_local, fabric_2x3.v_from_masters [debug_module_sba_master_num]);
 
    // Slaves on the local 2x3 fabric
@@ -391,7 +427,11 @@ module mkCoreW #(Reset dm_power_on_reset)
    // AXI4 Fabric interfaces
 
    // IMem to Fabric master interface
+`ifdef INCLUDE_GDB_CONTROL
+   interface AXI4_Master_IFC  cpu_imem_master = gate0.master;
+`else
    interface AXI4_Master_IFC  cpu_imem_master = proc.master0;
+`endif
 
    // DMem to Fabric master interface
    interface AXI4_Master_IFC  cpu_dmem_master = fabric_2x3.v_to_slaves [default_slave_num];
@@ -422,7 +462,22 @@ module mkCoreW #(Reset dm_power_on_reset)
    // Facing Platform
 
    // Non-Debug-Module Reset (reset all except DM)
-   interface Client ndm_reset_client = debug_module.ndm_reset_client;
+   // The gates stay closed from the request to the reset (or the response).
+   interface Client ndm_reset_client;
+      interface Get request;
+	 method ActionValue #(Bool) get () if (no_open_transfers);
+	    let running <- pop (f_ndm_reset_reqs);
+	    rg_ndm_reset_sent <= True;
+	    return running;
+	 endmethod
+      endinterface
+      interface Put response;
+	 method Action put (Bool running);
+	    debug_module.ndm_reset_client.response.put (running);
+	    rg_ndm_reset_sent <= False;
+	 endmethod
+      endinterface
+   endinterface
 `endif
 
 `ifdef INCLUDE_TANDEM_VERIF
@@ -504,6 +559,134 @@ module mkFabric_2x3 (Fabric_2x3_IFC);
 
    return fabric;
 endmodule: mkFabric_2x3
+
+// ================================================================
+// Gate at an AXI4 master interface of 'proc'
+
+// While 'close' is asserted, no new transfer gets out:
+//   - What has already been offered stays offered until it is accepted.
+//   - An open write burst still gets the rest of its data.
+//   - Answers always pass.
+// This adds no latency, and no path from a 'ready' to a 'valid'.
+
+// This relies on the adapters in 'proc': they offer the address of a write and
+// its first data beat in the same cycle.
+
+interface AXI4_Gate_IFC;
+   interface AXI4_Master_IFC #(Wd_Id, Wd_Addr, Wd_Data, Wd_User)  master;
+
+   // Nothing is offered and no transfer is open (stays True while 'close' is asserted)
+   method Bool idle;
+endinterface
+
+module mkAXI4_Gate #(Bool close,
+		     AXI4_Master_IFC #(Wd_Id, Wd_Addr, Wd_Data, Wd_User) m)
+                   (AXI4_Gate_IFC);
+
+   // Offered in the previous cycle but not accepted
+   Reg #(Bool)  rg_aw_offered <- mkConfigReg (False);
+   Reg #(Bool)  rg_w_offered  <- mkConfigReg (False);
+   Reg #(Bool)  rg_ar_offered <- mkConfigReg (False);
+
+   // Between the first and the last beat of a write burst
+   Reg #(Bool)  rg_w_in_burst <- mkConfigReg (False);
+
+   // Accepted addresses whose answer is missing. 'proc' has at most 15 writes and 2 reads open.
+   Reg #(Bit #(5))  rg_open_writes <- mkConfigReg (0);
+   Reg #(Bit #(5))  rg_open_reads  <- mkConfigReg (0);
+
+   PulseWire  pw_aw     <- mkPulseWire;
+   PulseWire  pw_b      <- mkPulseWire;
+   PulseWire  pw_ar     <- mkPulseWire;
+   PulseWire  pw_r_last <- mkPulseWire;
+
+   Bool awvalid = (m.m_awvalid && ((! close) || rg_aw_offered));
+   Bool wvalid  = (m.m_wvalid  && ((! close) || rg_w_offered || rg_w_in_burst));
+   Bool arvalid = (m.m_arvalid && ((! close) || rg_ar_offered));
+
+   function Bit #(5) fn_count (Bit #(5) n, Bool incr, Bool decr);
+      return ((incr == decr) ? n : (incr ? n + 1 : ((n == 0) ? 0 : n - 1)));
+   endfunction
+
+   (* fire_when_enabled, no_implicit_conditions *)
+   rule rl_count;
+      rg_open_writes <= fn_count (rg_open_writes, pw_aw, pw_b);
+      rg_open_reads  <= fn_count (rg_open_reads,  pw_ar, pw_r_last);
+   endrule
+
+   // ----------------------------------------------------------------
+   // INTERFACE
+
+   interface AXI4_Master_IFC master;
+      // Wr Addr channel
+      method Bool           m_awvalid  = awvalid;
+      method                m_awid     = m.m_awid;
+      method                m_awaddr   = m.m_awaddr;
+      method                m_awlen    = m.m_awlen;
+      method                m_awsize   = m.m_awsize;
+      method                m_awburst  = m.m_awburst;
+      method                m_awlock   = m.m_awlock;
+      method                m_awcache  = m.m_awcache;
+      method                m_awprot   = m.m_awprot;
+      method                m_awqos    = m.m_awqos;
+      method                m_awregion = m.m_awregion;
+      method                m_awuser   = m.m_awuser;
+      method Action m_awready (Bool awready);
+	 m.m_awready (awvalid && awready);
+	 rg_aw_offered <= (awvalid && (! awready));
+	 if (awvalid && awready) pw_aw.send;
+      endmethod
+
+      // Wr Data channel
+      method Bool           m_wvalid   = wvalid;
+      method                m_wdata    = m.m_wdata;
+      method                m_wstrb    = m.m_wstrb;
+      method                m_wlast    = m.m_wlast;
+      method                m_wuser    = m.m_wuser;
+      method Action m_wready (Bool wready);
+	 m.m_wready (wvalid && wready);
+	 rg_w_offered <= (wvalid && (! wready));
+	 if (wvalid && wready) rg_w_in_burst <= (! m.m_wlast);
+      endmethod
+
+      // Wr Response channel
+      method Action m_bvalid (Bool bvalid, Bit #(Wd_Id) bid, Bit #(2) bresp, Bit #(Wd_User) buser);
+	 m.m_bvalid (bvalid, bid, bresp, buser);
+	 if (bvalid && m.m_bready) pw_b.send;
+      endmethod
+      method Bool           m_bready   = m.m_bready;
+
+      // Rd Addr channel
+      method Bool           m_arvalid  = arvalid;
+      method                m_arid     = m.m_arid;
+      method                m_araddr   = m.m_araddr;
+      method                m_arlen    = m.m_arlen;
+      method                m_arsize   = m.m_arsize;
+      method                m_arburst  = m.m_arburst;
+      method                m_arlock   = m.m_arlock;
+      method                m_arcache  = m.m_arcache;
+      method                m_arprot   = m.m_arprot;
+      method                m_arqos    = m.m_arqos;
+      method                m_arregion = m.m_arregion;
+      method                m_aruser   = m.m_aruser;
+      method Action m_arready (Bool arready);
+	 m.m_arready (arvalid && arready);
+	 rg_ar_offered <= (arvalid && (! arready));
+	 if (arvalid && arready) pw_ar.send;
+      endmethod
+
+      // Rd Data channel
+      method Action m_rvalid (Bool rvalid, Bit #(Wd_Id) rid, Bit #(Wd_Data) rdata,
+			      Bit #(2) rresp, Bool rlast, Bit #(Wd_User) ruser);
+	 m.m_rvalid (rvalid, rid, rdata, rresp, rlast, ruser);
+	 if (rvalid && m.m_rready && rlast) pw_r_last.send;
+      endmethod
+      method Bool           m_rready   = m.m_rready;
+   endinterface
+
+   method Bool idle = (! (rg_aw_offered || rg_w_offered || rg_ar_offered || rg_w_in_burst)
+		       && (rg_open_writes == 0) && (rg_open_reads == 0));
+endmodule: mkAXI4_Gate
 
 // ================================================================
 
