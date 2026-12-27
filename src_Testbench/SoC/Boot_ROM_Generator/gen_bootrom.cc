@@ -240,7 +240,7 @@ void make_dtb(int xlen, char *isa_string)
          "  uart@" << UART_BASE << " {\n"
          "    compatible = \"ns16550a\";\n"
          "    reg = <0x0 0x" << UART_BASE << " 0x0 0x8>;\n"
-         "    reg-shift = <3>;\n"
+         "    reg-shift = <2>;\n"
          "    clock-frequency = <" << std::dec << CPU_HZ << std::hex << ">;\n"
          "  };\n"
          "};\n";
