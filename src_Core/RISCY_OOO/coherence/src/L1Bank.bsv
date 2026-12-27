@@ -293,7 +293,8 @@ endfunction
             addr: req.addr,
             mshrIdx: n
         }));
-        cRqIsPrefetch[n] <= False;
+        // cRqIsPrefetch[n] keeps its value. A prefetch that is retried is still
+        // a prefetch, so it must not send a response to the processor.
        if (verbose)
         $display("%t L1 %m cRqTransfer_retry: ", $time,
             fshow(n), " ; ",
