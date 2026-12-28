@@ -168,6 +168,12 @@ typedef enum {SB_NOTBUSY,
    } SB_State
 deriving (Bits, Eq, FShow);
 
+// Error code for a fabric response that is not OKAY
+
+function DM_sberror fn_resp_to_sberror (AXI4_Resp resp);
+   return ((resp == axi4_resp_decerr) ? DM_SBERROR_BADADDR : DM_SBERROR_OTHER);
+endfunction
+
 // ================================================================
 // Module implementation
 
@@ -365,7 +371,7 @@ module mkDM_System_Bus (DM_System_Bus_IFC);
 	 else if (   (sbaccess == DM_SBACCESS_128_BIT)
 		  || (sbaccess == DM_SBACCESS_64_BIT))
 	    begin
-	       rg_sbcs_sberror <= DM_SBERROR_OTHER;
+	       rg_sbcs_sberror <= DM_SBERROR_UNSUPPORTED_SIZE;
 	       $display ("DM_System_Bus.sbcs_write <= 0x%08h: ERROR", dm_word);
 	       $display ("    ERROR: sbaccess ", fshow (sbaccess), " not supported");
 	    end
@@ -499,9 +505,10 @@ module mkDM_System_Bus (DM_System_Bus_IFC);
       Bit #(64) data    = fn_extract_and_extend_bytes (rg_sbcs_sbaccess, rg_sbaddress_reading, rdata64);
 
       if (rdr.rresp != axi4_resp_okay) begin
-	 $display ("DM_System_Bus.rule_sb_read_finish: setting rg_sbcs_sberror to DM_SBERROR_OTHER\n");
+	 let sberror = fn_resp_to_sberror (rdr.rresp);
+	 $display ("DM_System_Bus.rule_sb_read_finish: setting rg_sbcs_sberror to ", fshow (sberror), "\n");
 	 $display ("    rdr = ", fshow (rdr));
-	 rg_sbcs_sberror <= DM_SBERROR_OTHER;
+	 rg_sbcs_sberror <= sberror;
       end
 
       rg_sbdata0 <= data [31:0];
@@ -568,7 +575,7 @@ module mkDM_System_Bus (DM_System_Bus_IFC);
    rule rl_sb_write_response;
       let wrr <- pop_o (master_xactor.o_wr_resp);
       if (wrr.bresp != axi4_resp_okay)
-	 rg_sbcs_sberror <= DM_SBERROR_OTHER;
+	 rg_sbcs_sberror <= fn_resp_to_sberror (wrr.bresp);
       rg_sb_state <= SB_NOTBUSY;
    endrule
 
