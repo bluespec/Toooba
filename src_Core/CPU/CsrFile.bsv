@@ -223,7 +223,7 @@ endfunction
 interface PerfCountersVec;
     interface Vector#(No_Of_Ctrs, Reg#(Data)) counter_vec;
     interface Vector#(No_Of_Ctrs, Reg#(Data)) event_vec;
-    interface Reg#(Data) inhibit;
+    interface Reg#(Bit#(No_Of_Ctrs)) inhibit;
     method Action send_performance_events (Vector #(No_Of_Evts, Bit#(Report_Width)) evts);
 endinterface
 (* synthesize *)
@@ -244,8 +244,8 @@ module mkPerfCountersToooba (PerfCountersVec);
     interface counter_vec = counters;
     interface event_vec = events;
     interface inhibit = interface Reg;
-        method Action _write(Data x) = perf_counters.write_ctr_inhibit(truncate(x));
-        method Data _read = zeroExtend(perf_counters.read_ctr_inhibit);
+        method Action _write(Bit#(No_Of_Ctrs) x) = perf_counters.write_ctr_inhibit(x);
+        method Bit#(No_Of_Ctrs) _read = perf_counters.read_ctr_inhibit;
     endinterface;
     method send_performance_events = perf_counters.send_performance_events;
 endmodule
@@ -709,10 +709,14 @@ module mkCsrFile #(Data hartid)(CsrFile);
 `ifdef PERFORMANCE_MONITORING
    PerfCountersVec perf_counters <- mkPerfCountersToooba;
 
-   //Reg #(Bit #(2)) rg_ctr_inhib_lsb   <- mkReg (0);
-   //Wire #(Bit #(2)) w_ctr_inhib_lsb <- mkWire;
-   //Bit #(3) ctr_inhibit_lsb = { rg_ctr_inhib_lsb [1], 0, rg_ctr_inhib_lsb [0] };
-   //Word ctr_inhibit = zeroExtend ({ perf_counters.read_ctr_inhibit, ctr_inhibit_lsb });
+   // mcountinhibit: bit 0 stops mcycle, bit 2 minstret, bit i mhpmcounter<i> (3 <= i <= 31)
+   Reg#(Bit#(1)) mcountinhibit_ir_reg <- mkCsrReg(0);
+   Reg#(Bit#(1)) mcountinhibit_cy_reg <- mkCsrReg(0);
+   Reg#(Data) mcountinhibit_csr = concatReg5(
+      readOnlyReg(32'b0), perf_counters.inhibit,
+      mcountinhibit_ir_reg, readOnlyReg(1'b0), mcountinhibit_cy_reg
+   );
+
    //CSR_Addr no_of_ctrs = fromInteger (valueOf (No_Of_Ctrs));
 `endif
 
@@ -764,6 +768,9 @@ module mkCsrFile #(Data hartid)(CsrFile);
 `endif
 
     rule incCycle;
+`ifdef PERFORMANCE_MONITORING
+        if (mcountinhibit_cy_reg == 0)
+`endif
         mcycle_ehr[1] <= mcycle_ehr[1] + 1;
     endrule
 
@@ -821,7 +828,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             CSRmimpid:     mimpid_csr;
             CSRmhartid:    mhartid_csr;
 `ifdef PERFORMANCE_MONITORING
-            CSRmcounterinhibit: perf_counters.inhibit;
+            CSRmcounterinhibit: mcountinhibit_csr;
 `endif
 `ifdef SECURITY
             CSRmevbase:    mevbase_csr;
@@ -1263,6 +1270,9 @@ module mkCsrFile #(Data hartid)(CsrFile);
     };
 
     method Action incInstret(SupCnt x);
+`ifdef PERFORMANCE_MONITORING
+        if (mcountinhibit_ir_reg == 0)
+`endif
         minstret_ehr[1] <= minstret_ehr[1] + zeroExtend(x);
     endmethod
 
