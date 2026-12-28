@@ -395,14 +395,14 @@ function Integer fn_sbaccess_to_addr_incr (DM_sbaccess sbaccess);
    endcase
 endfunction
 
-typedef enum {DM_SBERROR_NONE,          // 0
-	      DM_SBERROR_TIMEOUT,       // 1
-	      DM_SBERROR_BADADDR,       // 2
-	      DM_SBERROR_OTHER,         // 3
-	      DM_SBERROR_BUSY_STALE,    // 4
-	      DM_SBERROR_UNDEF5,        // 5
-	      DM_SBERROR_UNDEF6,        // 6
-	      DM_SBERROR_UNDEF7_W1C     // 7, used in writes, to clear sberror
+typedef enum {DM_SBERROR_NONE,                // 0
+	      DM_SBERROR_TIMEOUT,             // 1
+	      DM_SBERROR_BADADDR,             // 2
+	      DM_SBERROR_ALIGNMENT_ERR,       // 3
+	      DM_SBERROR_UNSUPPORTED_SIZE,    // 4
+	      DM_SBERROR_UNDEF5,              // 5
+	      DM_SBERROR_UNDEF6,              // 6
+	      DM_SBERROR_OTHER                // 7
    } DM_sberror
 deriving (Bits, Eq, FShow);
 
