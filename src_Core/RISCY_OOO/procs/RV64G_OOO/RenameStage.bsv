@@ -272,12 +272,14 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
         end else
 `endif
 
-        if (isValid(x.cause)) begin
-            // previously found exception
-            trap = tagged Valid (tagged Exception fromMaybe(?, x.cause));
-        end else if (isValid(pending_interrupt)) begin
+        // The interrupt goes first. Otherwise, a trap vector that cannot be
+        // fetched keeps it pending forever.
+        if (isValid(pending_interrupt)) begin
             // pending interrupt
             trap = tagged Valid (tagged Interrupt fromMaybe(?, pending_interrupt));
+        end else if (isValid(x.cause)) begin
+            // previously found exception
+            trap = tagged Valid (tagged Exception fromMaybe(?, x.cause));
         end else if (isValid(new_exception)) begin
             // newly found exception
             trap = tagged Valid (tagged Exception fromMaybe(?, new_exception));
