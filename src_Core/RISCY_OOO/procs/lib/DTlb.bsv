@@ -290,7 +290,7 @@ module mkDTlb#(
                                en.pteType,
                                en.ppn,
                                en.level,
-                               r.write ? DataStore : DataLoad)) begin
+                               r.write && !r.cacheManagement ? DataStore : DataLoad)) begin
                 // fill TLB, and record resp
                 tlb.addEntry(en);
                 let trans_addr = translate(r.addr, en.ppn, en.level);
@@ -478,7 +478,7 @@ module mkDTlb#(
                                     entry.pteType,
                                     entry.ppn,
                                     entry.level,
-                                    r.write ? DataStore : DataLoad)) begin
+                                    r.write && !r.cacheManagement ? DataStore : DataLoad)) begin
                     // update TLB replacement info
                     tlb.updateRepByHit(trans_result.index);
                     // translate addr

@@ -230,6 +230,7 @@ typedef enum {
     // no user trap handler, so no se/ideleg
     CSRsie        = 12'h104,
     CSRstvec      = 12'h105,
+    CSRsenvcfg = 12'h10a,
     CSRscounteren = 12'h106,
     CSRsscratch   = 12'h140,
     CSRsepc       = 12'h141,
@@ -244,6 +245,7 @@ typedef enum {
     CSRmideleg    = 12'h303,
     CSRmie        = 12'h304,
     CSRmtvec      = 12'h305,
+    CSRmenvcfg = 12'h30a,
     CSRmcounteren = 12'h306,
     CSRmcounterinhibit = 12'h320,
     CSRmscratch   = 12'h340,
@@ -396,6 +398,7 @@ function CSR unpackCSR(Bit#(12) x);
         pack(CSR'(CSRsstatus   )): (CSRsstatus   );
         pack(CSR'(CSRsie       )): (CSRsie       );
         pack(CSR'(CSRstvec     )): (CSRstvec     );
+        pack(CSR'(CSRsenvcfg)): (CSRsenvcfg);
         pack(CSR'(CSRscounteren)): (CSRscounteren);
         pack(CSR'(CSRmcounterinhibit)): (CSRmcounterinhibit);
         pack(CSR'(CSRsscratch  )): (CSRsscratch  );
@@ -410,6 +413,7 @@ function CSR unpackCSR(Bit#(12) x);
         pack(CSR'(CSRmideleg   )): (CSRmideleg   );
         pack(CSR'(CSRmie       )): (CSRmie       );
         pack(CSR'(CSRmtvec     )): (CSRmtvec     );
+        pack(CSR'(CSRmenvcfg)): (CSRmenvcfg);
         pack(CSR'(CSRmcounteren)): (CSRmcounteren);
         pack(CSR'(CSRmscratch  )): (CSRmscratch  );
         pack(CSR'(CSRmepc      )): (CSRmepc      );
@@ -476,7 +480,8 @@ typedef enum {
     FenceI, SFence,
     Ecall, Ebreak,
     Sret, Mret, // do not support URET
-    Interrupt // we may turn an inst to an interrupt in implementation
+    Interrupt, // we may turn an inst to an interrupt in implementation
+    CboZero, CboClean, CboFlush, CboInval
 } IType deriving(Bits, Eq, FShow);
 
 typedef enum {

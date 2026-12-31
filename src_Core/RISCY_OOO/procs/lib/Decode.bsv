@@ -634,7 +634,37 @@ function DecodeResult decode(Instruction inst);
         end
 
         MiscMem: begin
+            regs.dst  = Invalid;
+            regs.src1 = Invalid;
+            regs.src2 = Invalid;
+            dInst.imm = Invalid;
+            dInst.csr = Invalid;
             case (funct3)
+                3'b010: begin
+                    IType cboType = case (inst[31:20])
+`ifndef SELF_INV_CACHE
+                        12'h000: CboInval;
+                        12'h001: CboClean;
+                        12'h002: CboFlush;
+`endif
+                        12'h004: CboZero;
+                        default: Unsupported;
+                    endcase;
+                    if (rd == 0 && cboType != Unsupported) begin
+                        dInst.iType = cboType;
+                        dInst.execFunc = tagged Mem (MemInst {
+                            mem_func: cboType == CboZero ? CboZero : CboFlush,
+                            amo_func: None,
+                            unsignedLd: False,
+                            byteEn: replicate(False),
+                            aq: True,
+                            rl: True
+                        });
+                        regs.src1 = Valid(tagged Gpr rs1);
+                        dInst.imm = Valid(0);
+                    end
+                    else illegalInst = True;
+                end
                 fnFENCEI: begin
                     dInst.iType = FenceI;
                     dInst.execFunc = tagged Other;
@@ -679,11 +709,6 @@ function DecodeResult decode(Instruction inst);
                 end
                 default: illegalInst = True;
             endcase
-            regs.dst  = Invalid;
-            regs.src1 = Invalid;
-            regs.src2 = Invalid;
-            dInst.imm  = Invalid;
-            dInst.csr  = Invalid;
         end
 
         System: begin
