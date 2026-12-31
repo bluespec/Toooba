@@ -374,6 +374,8 @@ endfunction
     endrule
 
 
+    // Both parent responses and parent requests take priority over new
+    // processor requests and prefetches when they compete for the pipeline.
     (* descending_urgency = "pRsTransfer, cRqTransfer_new, createPrefetchRq" *)
     (* descending_urgency = "pRqTransfer, cRqTransfer_new, createPrefetchRq" *)
     rule createPrefetchRq(flushDone && !cRqRetryIndexQ.notEmpty);
