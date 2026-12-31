@@ -137,8 +137,9 @@ module mkDTlbSynth(DTlbSynth);
     function TlbReq getTlbReq(MemExeToFinish x);
         return TlbReq {
             addr: x.vaddr,
+            cacheManagement: x.mem_func == CboFlush,
             write: (case(x.mem_func)
-                        St, Sc, Amo: True;
+                        St, Sc, Amo, CboZero, CboFlush: True;
                         default: False;
                     endcase)
         };
@@ -544,7 +545,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
                 Lr: begin
                     cause = Valid (LoadAccessFault);
                 end
-                Sc: begin
+                Sc, CboZero, CboFlush: begin
                     cause = Valid (StoreAccessFault);
                 end
             endcase
@@ -553,7 +554,7 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // update ROB (access at commit and non-mmio st done can only be true
         // when there is no exceptio)
         Bool isLrScAmo = (case(x.mem_func)
-            Lr, Sc, Amo: True;
+            Lr, Sc, Amo, CboZero, CboFlush: True;
             default: False;
         endcase);
         Bool access_at_commit = !isValid(cause) && (isMMIO || isLrScAmo);
@@ -1065,7 +1066,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
     rule doDeqStQ_ScAmo_issue(
         !isValid(lsqDeqSt.fault)
         && !lsqDeqSt.isMMIO
-        && (lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo)
+        && (lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo ||
+            lsqDeqSt.memFunc == CboZero || lsqDeqSt.memFunc == CboFlush)
         && waitLrScAmoMMIOResp == Invalid
 `ifndef TSO_MM
         && stb.noMatchStQ(lsqDeqSt.paddr, lsqDeqSt.shiftedBE)
@@ -1077,9 +1079,15 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         // send to mem
         ProcRq#(DProcReqId) req = ProcRq {
             id: 0, // id does not matter
-            addr: lsqDeqSt.paddr,
+            addr: lsqDeqSt.memFunc == CboFlush ?
+                  {getLineAddr(lsqDeqSt.paddr), 0} : lsqDeqSt.paddr,
             toState: M,
-            op: lsqDeqSt.memFunc == Sc ? Sc : Amo,
+            op: (case (lsqDeqSt.memFunc)
+                Sc: Sc;
+                CboZero: CboZero;
+                CboFlush: CboFlush;
+                default: Amo;
+            endcase),
             // XXX Amo uses **original** data (firstSt.stData is the original
             // data for Amo). AMO doesn't use BE. Sc uses **shifted** BE and
             // data (firstSt.stData is shifted for Sc).
@@ -1143,7 +1151,8 @@ module mkMemExePipeline#(MemExeInput inIfc)(MemExePipeline);
         inIfc.rob_setExecuted_deqLSQ(lsqDeqSt.instTag, Invalid, Invalid);
         if(verbose) $display("[doDeqStQ_ScAmo_deq] ", fshow(lsqDeqSt), "; ", fshow(resp));
         // check
-        doAssert((lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo) &&
+        doAssert((lsqDeqSt.memFunc == Sc || lsqDeqSt.memFunc == Amo ||
+            lsqDeqSt.memFunc == CboZero || lsqDeqSt.memFunc == CboFlush) &&
                  !lsqDeqSt.isMMIO, "must be non-MMIO Sc/Amo");
         doAssert(!isValid(lsqDeqSt.fault), "no fault");
         // stats for successful SC

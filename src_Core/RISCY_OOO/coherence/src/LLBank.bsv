@@ -123,6 +123,7 @@ typedef struct {
 typedef enum {
     Ld, // read only by child req or dma req
     DmaWr, // dma write only
+    CboWb, // write back and wait for a memory read response
     RepLd // first write replaced line then load new line (for child req)
 } ToMemType deriving(Bits, Eq, FShow);
 
@@ -621,17 +622,24 @@ endfunction
         end
     endrule
 
-    // this mem resp is just for a DMA req, won't go into pipeline to refill cache
+    Vector#(cRqNum, Reg#(Bool)) cboAwaitMem <- replicateM(mkReg(False));
+
+    // DMA reads and cache-block writeback completion reads bypass refill.
     rule mRsDeq_nonRefill(!rsFromMQ.first.id.refill);
         rsFromMQ.deq;
         memRsT mRs = rsFromMQ.first;
        if (verbose)
         $display("%t LL %m mRsDeq_nonRefill: ", $time, fshow(mRs));
-        // save data into cRq mshr & send to DMA resp IndexQ
-        cRqMshr.mRsDeq.setData(mRs.id.mshrIdx, Valid (mRs.data));
-        rsLdToDmaIndexQ_mRsDeq.enq(mRs.id.mshrIdx);
-        // performance counter: dma miss lat and cnt
-        incrMissCnt(mRs.id.mshrIdx, True, False);
+        let n = mRs.id.mshrIdx;
+        if (cboAwaitMem[n]) begin
+            cboAwaitMem[n] <= False;
+            rsToCIndexQ.enq(LLRsInfo {cRqId: n, toState: I});
+        end
+        else begin
+            cRqMshr.mRsDeq.setData(n, Valid(mRs.data));
+            rsLdToDmaIndexQ_mRsDeq.enq(n);
+            incrMissCnt(n, True, False);
+        end
     endrule
 
     // send rd/wr to mem
@@ -697,6 +705,23 @@ endfunction
 `ifdef DEBUG_DMA
             dmaWrMissQ.enq(getIdFromDma(cRq.id)); // DMA write takes effect
 `endif
+        end
+        else if(t == CboWb) begin
+            // The memory interface posts writebacks. Send an ordered read
+            // of the same block so the CBO can wait for memory completion.
+            if (doLdAfterReplace) begin
+                toMQ.enq(tagged Ld LdMemRq {
+                    addr: cRq.addr, child: ?,
+                    id: LdMemRqId {refill: False, mshrIdx: n}
+                });
+                toMInfoQ.deq;
+            end
+            else begin
+                toMQ.enq(tagged Wb WbMemRs {
+                    addr: cRq.addr, byteEn: replicate(True), data: validValue(data)
+                });
+            end
+            doLdAfterReplace <= !doLdAfterReplace;
         end
         else if(t == RepLd) begin
             // write back replaced line then load, must be child req
@@ -812,7 +837,7 @@ endfunction
             addr: cRq.addr,
             toState: toState, // we may upgrade to E for req S, don't use toState in cRq
             child: cRq.child,
-            data: rsData,
+            data: toState == I ? Invalid : rsData,
             id: cRqId
         }));
         // release MSHR entry
@@ -1070,6 +1095,32 @@ endfunction
             dmaRdHitQ.enq(dmaId);
         end
 `endif
+    endaction
+    endfunction
+
+    function Action finishCbo(cRqIndexT n, Bool hit);
+    action
+        let succ = pipeOutAddrSucc;
+        if (succ matches tagged Valid .m) cRqRetryIndexQ.enq(m);
+        if (hit) begin
+            doAssert(ram.info.dir == replicate(I), "CBO must invalidate all children");
+            let invalidLine = ram;
+            invalidLine.info.cs = I;
+            invalidLine.info.owner = Invalid;
+            pipeline.deqWrite(Invalid, invalidLine, False);
+        end
+        else begin
+            pipeline.deqWrite(Invalid, ram, False);
+        end
+
+        Bool writeback = hit && ram.info.cs == M;
+        cRqMshr.pipelineResp.setStateSlot(n, Done, ?);
+        cRqMshr.pipelineResp.setData(n, writeback ? Valid(ram.line) : Invalid);
+        if (writeback) begin
+            cboAwaitMem[n] <= True;
+            toMInfoQ.enq(ToMemInfo {mshrIdx: n, t: CboWb});
+        end
+        else rsToCIndexQ.enq(LLRsInfo {cRqId: n, toState: I});
     endaction
     endfunction
 
@@ -1346,8 +1397,12 @@ endfunction
                 // just check whether children cache are compatible
                 if(cRq.id matches tagged Child ._i) begin
                     // req from child, get dir pend
-                    Vector#(childNum, DirPend) dirPend = getDirPendNonCompatForChild;
-                    if(dirPend == replicate(Invalid)) begin
+                    Vector#(childNum, DirPend) dirPend =
+                        cRq.toState == I ? getDirPendNonI : getDirPendNonCompatForChild;
+                    if(cRq.toState == I && dirPend == replicate(Invalid)) begin
+                        finishCbo(n, True);
+                    end
+                    else if(dirPend == replicate(Invalid)) begin
 		       if (verbose)
                         $display("%t LL %m pipelineResp: cRq from child: own by itself, hit", $time);
                         cRqFromCHit(n, cRq, False);
@@ -1397,7 +1452,15 @@ endfunction
                 // normal processing
                 if(cRq.id matches tagged Child ._i) begin
                     // cRq from child
-                    if(ram.info.cs == I || ram.info.tag == getTag(cRq.addr)) begin
+                    if(cRq.toState == I) begin
+                        Bool hit = ram.info.cs > I && ram.info.tag == getTag(cRq.addr);
+                        let dirPend = getDirPendNonI;
+                        if (hit && dirPend != replicate(Invalid))
+                            cRqFromCMissNoReplacement(dirPend);
+                        else
+                            finishCbo(n, hit);
+                    end
+                    else if(ram.info.cs == I || ram.info.tag == getTag(cRq.addr)) begin
                         // No Replacement necessary, check dir
                         Vector#(childNum, DirPend) dirPend = getDirPendNonCompatForChild;
                         if(ram.info.cs > I && dirPend == replicate(Invalid)) begin
@@ -1574,7 +1637,8 @@ endfunction
                 // check hit or miss
                 if(newDirPend == replicate(Invalid)) begin
                     if(cRq.id matches tagged Child ._i) begin
-                        cRqFromCHit(cOwner.mshrIdx, cRq, False);
+                        if (cRq.toState == I) finishCbo(cOwner.mshrIdx, True);
+                        else cRqFromCHit(cOwner.mshrIdx, cRq, False);
                     end
                     else begin
                         cRqFromDmaHit(cOwner.mshrIdx, cRq);

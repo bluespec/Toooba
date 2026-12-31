@@ -258,6 +258,19 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
 	   csr_access_trap = (write_deny || priv_deny || unimplemented);
 	end
 
+        Bool cbo_trap = False;
+        if (csr_state.prv != prvM) begin
+            Data menvcfg = csrf.rd(CSRmenvcfg);
+            Data senvcfg = csrf.rd(CSRsenvcfg);
+            Data envcfg = csr_state.prv == prvU ? menvcfg & senvcfg : menvcfg;
+            case (x.dInst.iType)
+                CboZero: cbo_trap = envcfg[7] == 0;
+                CboClean, CboFlush: cbo_trap = envcfg[5] == 0;
+                CboInval: cbo_trap = envcfg[4] == 0;
+                default: cbo_trap = False;
+            endcase
+        end
+
         // Check WFI trap (using a time-out of 0)
         Bit #(32) inst_WFI = 32'h_1050_0073;
         Bit #(1) mstatus_tw = mstatus [21];
@@ -282,7 +295,7 @@ module mkRenameStage#(RenameInput inIfc)(RenameStage);
             // newly found exception
             trap = tagged Valid (tagged Exception fromMaybe(?, new_exception));
         end
-	else if (fs_trap || csr_access_trap || wfi_trap) begin
+	else if (fs_trap || csr_access_trap || wfi_trap || cbo_trap) begin
             trap = tagged Valid (tagged Exception IllegalInst);
 	end
         return trap;

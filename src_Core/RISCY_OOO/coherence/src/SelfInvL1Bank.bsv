@@ -218,7 +218,7 @@ module mkSelfInvL1Bank#(
         if(doStats) begin
             case(op)
                 Ld: ldCnt.incr(1);
-                St: stCnt.incr(1);
+                St, CboZero: stCnt.incr(1);
                 Lr, Sc, Amo: amoCnt.incr(1);
             endcase
         end
@@ -234,7 +234,7 @@ module mkSelfInvL1Bank#(
                     ldMissLat.incr(zeroExtend(lat));
                     ldMissCnt.incr(1);
                 end
-                St: begin
+                St, CboZero: begin
                     stMissLat.incr(zeroExtend(lat));
                     stMissCnt.incr(1);
                 end
@@ -455,6 +455,12 @@ module mkSelfInvL1Bank#(
         Line newLine = curLine;
         LineDataOffset dataSel = getLineDataOffset(req.addr);
         case(req.op) matches
+            CboZero: begin
+                newLine = unpack(0);
+                procResp.respLrScAmo(req.id, 0);
+                if (linkAddr == Valid(getLineAddr(req.addr)))
+                    linkAddr <= Invalid;
+            end
             Ld: begin
                 procResp.respLd(req.id, curLine[dataSel]);
             end

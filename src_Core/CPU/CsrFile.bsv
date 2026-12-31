@@ -465,6 +465,16 @@ module mkCsrFile #(Data hartid)(CsrFile);
     Reg#(Data) mtvec_csr = concatReg3(
         mtvec_base_hi_reg, readOnlyReg(1'b0), mtvec_mode_low_reg
     );
+    // CBIE supports trapping (0) and flush (1). A write with CBIE[0]
+    // clear selects trapping. CBCFE and CBZE are independently writable.
+`ifdef SELF_INV_CACHE
+    Data envcfgMask = 64'h80;
+`else
+    Data envcfgMask = 64'hb0;
+`endif
+    Reg#(Data) menvcfg_csr <- mkCsrReg(0);
+    Reg#(Data) senvcfg_csr <- mkCsrReg(0);
+
     // mcounteren
     Reg#(Bit#(1)) mcounteren_ir_reg <- mkCsrReg(0);
     Reg#(Bit#(1)) mcounteren_tm_reg <- mkCsrReg(0);
@@ -794,6 +804,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             CSRsstatus:    sstatus_csr;
             CSRsie:        sie_csr;
             CSRstvec:      stvec_csr;
+            CSRsenvcfg:    senvcfg_csr;
             CSRscounteren: scounteren_csr;
             CSRsscratch:   sscratch_csr;
             CSRsepc:       sepc_csr;
@@ -808,6 +819,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
             CSRmideleg:    mideleg_csr;
             CSRmie:        mie_csr;
             CSRmtvec:      mtvec_csr;
+            CSRmenvcfg:    menvcfg_csr;
             CSRmcounteren: mcounteren_csr;
             CSRmscratch:   mscratch_csr;
             CSRmepc:       mepc_csr;
@@ -895,6 +907,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
 	    CSRmideleg:    { 52'b0, x[11], 1'b0, x[9:8], x[7], 1'b0, x[5:4], x[3], 1'b0, x[1:0]};
 	    CSRmip:        ((mip_csr & (~ mip_mie_warl_mask)) | (x & mip_mie_warl_mask));
 	    CSRmie:        (x & mip_mie_warl_mask);
+	    CSRmenvcfg:    x & envcfgMask;
 	    CSRmcounteren: { 61'b0, x[2:0]};
 	    CSRmcause:     { x[63], 59'b0, x[3:0] };
 
@@ -914,6 +927,7 @@ module mkCsrFile #(Data hartid)(CsrFile);
 	    CSRstvec:      { x[63:2], 1'b0, x[0]};
 	    CSRsip:        ((sip_csr & (~ sip_sie_warl_mask)) | (x & sip_sie_warl_mask));
 	    CSRsie:        (x & sip_sie_warl_mask);
+	    CSRsenvcfg:    x & envcfgMask;
 	    CSRscounteren: { 61'b0, x[2:0]};
 	    CSRscause:     { x[63], 59'b0, x[3:0] };
 	    CSRsatp:       { x[63], 3'b0, asid,  x [43:0] };

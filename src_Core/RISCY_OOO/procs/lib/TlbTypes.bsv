@@ -31,6 +31,7 @@ import ProcTypes::*;
 typedef struct{
     Addr  addr;
     Bool  write;
+    Bool cacheManagement; // check load permissions and report store faults
 } TlbReq deriving(Eq, Bits, FShow);
 typedef Tuple2#(Addr, Maybe#(Exception)) TlbResp;
 

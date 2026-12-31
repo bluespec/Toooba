@@ -215,7 +215,7 @@ action
     if(doStats) begin
         case(op)
             Ld: ldCnt.incr(1);
-            St: stCnt.incr(1);
+            St, CboZero: stCnt.incr(1);
             Lr, Sc, Amo: amoCnt.incr(1);
         endcase
     end
@@ -224,7 +224,7 @@ action
     EventsCache events = unpack (0);
     case(op)
         Ld: events.evt_LD = 1;
-        St: events.evt_ST = 1;
+        St, CboZero: events.evt_ST = 1;
         Lr, Sc, Amo: events.evt_AMO = 1;
     endcase
     perf_events[0] <= events;
@@ -243,7 +243,7 @@ action
                 ldMissLat.incr(zeroExtend(lat));
                 ldMissCnt.incr(1);
             end
-            St: begin
+            St, CboZero: begin
                 stMissLat.incr(zeroExtend(lat));
                 stMissCnt.incr(1);
             end
@@ -261,7 +261,7 @@ action
             events.evt_LD_MISS_LAT = saturating_truncate(lat);
             events.evt_LD_MISS = 1;
         end
-        St: begin
+        St, CboZero: begin
             events.evt_ST_MISS_LAT = saturating_truncate(lat);
             events.evt_ST_MISS = 1;
         end
@@ -280,7 +280,7 @@ endfunction
     function tagT getTag(Addr a) = truncateLSB(a);
 
     // send retrying cRq (which follows early failed Sc) to pipeline
-    rule cRqTransfer_retry(cRqRetryIndexQ.notEmpty);
+    rule cRqTransfer_retry(cRqRetryIndexQ.notEmpty && !fromPQ.notEmpty);
         cRqRetryIndexQ.deq;
         cRqIdxT n = cRqRetryIndexQ.first;
         // XXX don't change MSHR entry to Init
@@ -301,10 +301,32 @@ endfunction
         );
     endrule
 
+    Reg#(Maybe#(procRqT)) pendingCbo <- mkReg(Invalid);
+
+    // I is reserved for a maintenance request and its acknowledgement.
+    // Leave the L1 pipeline free to process the LLC's invalidate requests.
+    rule sendCbo(flushDone && rqFromCQ.first.op == CboFlush && !isValid(pendingCbo));
+        let req = rqFromCQ.first;
+        rqFromCQ.deq;
+        rqToPQ.enq(CRqMsg {
+            addr: req.addr, fromState: I, toState: I,
+            canUpToE: False, id: 0, child: ?, isPrefetchRq: False
+        });
+        pendingCbo <= Valid(req);
+    endrule
+
+    rule finishCbo(fromPQ.first matches tagged PRs .resp &&& resp.toState == I &&&
+                   pendingCbo matches tagged Valid .req);
+        fromPQ.deq;
+        pendingCbo <= Invalid;
+        procResp.respLrScAmo(req.id, 0);
+    endrule
+
     // although D$ may not have cRq at every cycle
     // we still make cRq has lower priorty than pRq/pRs
     // we stop accepting cRq when we need to flush for security
-    rule cRqTransfer_new(!cRqRetryIndexQ.notEmpty && flushDone);
+    rule cRqTransfer_new(!cRqRetryIndexQ.notEmpty && flushDone &&
+                         rqFromCQ.first.op != CboFlush);
         procRqT r <- toGet(rqFromCQ).get;
         cRqIdxT n <- cRqMshr.cRqTransfer.getEmptyEntryInit(r);
         // send to pipeline
@@ -322,7 +344,7 @@ endfunction
         );
     endrule
 
-    (* descending_urgency = "pRqTransfer, cRqTransfer_retry, cRqTransfer_new" *)
+    (* descending_urgency = "pRqTransfer, cRqTransfer_new" *)
     rule pRqTransfer(fromPQ.first matches tagged PRq .req);
         fromPQ.deq;
         pRqIdxT n <- pRqMshr.getEmptyEntryInit(req);
@@ -338,8 +360,8 @@ endfunction
         );
     endrule
 
-    (* descending_urgency = "pRsTransfer, cRqTransfer_retry, cRqTransfer_new" *)
-    rule pRsTransfer(fromPQ.first matches tagged PRs .resp);
+    (* descending_urgency = "pRsTransfer, cRqTransfer_new" *)
+    rule pRsTransfer(fromPQ.first matches tagged PRs .resp &&& resp.toState != I);
         fromPQ.deq;
         pipeline.send(PRs (L1PipePRsIn {
             addr: resp.addr,
@@ -352,9 +374,11 @@ endfunction
     endrule
 
 
-    (* descending_urgency = "pRsTransfer, cRqTransfer_retry, cRqTransfer_new, createPrefetchRq" *)
-    (* descending_urgency = "pRqTransfer, cRqTransfer_retry, cRqTransfer_new, createPrefetchRq" *)
-    rule createPrefetchRq(flushDone);
+    // Both parent responses and parent requests take priority over new
+    // processor requests and prefetches when they compete for the pipeline.
+    (* descending_urgency = "pRsTransfer, cRqTransfer_new, createPrefetchRq" *)
+    (* descending_urgency = "pRqTransfer, cRqTransfer_new, createPrefetchRq" *)
+    rule createPrefetchRq(flushDone && !cRqRetryIndexQ.notEmpty);
         Addr addr <- prefetcher.getNextPrefetchAddr;
         procRqT r = ProcRq {
             id: ?, //Or maybe do 0 here
@@ -565,6 +589,12 @@ endfunction
         Line newLine = curLine;
         LineDataOffset dataSel = getLineDataOffset(req.addr);
         case(req.op) matches
+            CboZero: begin
+                newLine = unpack(0);
+                procResp.respLrScAmo(req.id, 0);
+                if (linkAddr == Valid(getLineAddr(req.addr)))
+                    linkAddr <= Invalid;
+            end
             Ld: begin
                 if (!cRqIsPrefetch[n]) procResp.respLd(req.id, curLine[dataSel]);
             end
